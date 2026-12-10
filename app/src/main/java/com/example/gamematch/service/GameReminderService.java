@@ -46,7 +46,7 @@ public class GameReminderService extends Service {
                 showReminderNotification(favCount);
                 stopSelf(); // Cleanly terminate service once work is complete
             };
-            // Triggers 5 seconds after backgrounding so you can test it easily during your demo
+            // Triggers 5 seconds after backgrounding
             handler.postDelayed(reminderRunnable, 5000);
         } else {
             stopSelf();

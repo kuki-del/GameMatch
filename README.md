@@ -1,82 +1,126 @@
-# GameMatch : Mood Based Video Game Recommender
+# GameMatch : Mood-Based Video Game Recommender
 
-**Course:** Mobile Computing
+**Course:** Mobile Computing  
 **Group Members:**
 * Hachi Kawthar Khadidja - `kawthar.hachi@etu.cyu.fr`
 * Taguelmimt Badis - `badis.taguelmimt@etu.cyu.fr`
 
----
 
-## 1. Description of the Application
-**GameMatch** is an offline-first Android application that recommends video games based on the player's current mood and preferred gaming platform.
-Users select up to three moods (e.g., *Relaxed*, *Curious*, *Adventurous*) and a target platform, and the app scores and ranks matching games with tailored explanations.
-Users can inspect full game details, visit external store pages, and save games to a personal favorites collection.
 
----
+## 1. Concept
+**GameMatch** is an offline-first Android app that recommends video games based on a player's current mood and gaming platform.
+* **Mood & Platform Filter:** Users select **1 to 3 moods** and a target platform.
+* **Shake-to-Discover:** Shaking the phone uses the accelerometer to pick two random moods and launch a search automatically.
+* **Ranked Results & Favorites:** Displays up to the **top 10** matching games with percentage scores, explanations, external store links, and a persistent SQLite favorites list.
 
-## 2. Activities & Navigation Flow
+
+
+## 2. Architecture (MVVM + Repository Pattern)
+The project separates UI rendering, matching logic, and SQLite storage into four layers:
+
+```mermaid
+flowchart TB
+    subgraph UI ["UI Layer"]
+        Splash[SplashActivity]
+        Main[MainActivity]
+        Mood[MoodFragment + ShakeDetector]
+        Results[ResultsFragment]
+        Favs[FavoritesFragment]
+        Details[GameDetailsActivity]
+    end
+
+    subgraph State ["State & Domain"]
+        VM[GameViewModel<br/>LiveData]
+        Engine[MatchingEngine<br/>Platform Filter & Mood Scoring]
+    end
+
+    subgraph Data ["Data Layer (Offline-First)"]
+        Repo[GameRepositoryImpl]
+        DAO[GameDao]
+        DB[(Room SQLite DB)]
+        JSON[JsonCatalogLoader<br/>assets/games.json]
+    end
+
+    subgraph Background ["Background"]
+        App[GameMatchApplication]
+        Service[GameReminderService]
+    end
+
+    Mood & Results & Favs & Details <--> VM
+    VM --> Engine
+    VM <--> Repo
+    Repo <--> DAO <--> DB
+    App --> Repo
+    JSON -.->|First-Launch Seed| DB
+    Main <-->|onPause / onResume| Service
+```
+
+* **`data/`**: Room `@Entity` (`Game`), `AppDatabase`, `Converters` `GameDao`, `JsonCatalogLoader`, and `GameRepositoryImpl` (runs DB writes on a background thread).
+* **`domain/` & `matching/`**: Pure Java `MatchingEngine` and `MatchResult` (no Android dependencies, unit-tested in `MatchingEngineTest`).
+* **`ui/`**: `GameViewModel` (holds `LiveData` across rotations) and Activities/Fragments.
+
+
+
+## 3. Matching Algorithm (`MatchingEngine`)
+1. **Platform Filter:** Skips games that do not support the selected platform (unless `"Any platform"` is chosen).
+2. **Recall Score Formula:** Counts how many selected moods match the game's tags and calculates a percentage:
+   $$\text{Score} = \text{round}\left(\frac{100.0 \times |\text{matchedMoods}|}{|\text{selectedMoods}|}\right)$$
+3. **Explanation & Ranking:** Builds a readable summary, sorts descending by score, and returns the **top 10** results.
+
+
+
+## 4. Navigation & Intents
+
 ```mermaid
 flowchart LR
-    A[<b>1. SplashActivity</b><br/>Launcher & Entrance Animation] -->|Explicit Intent| B[<b>2. MainActivity</b><br/>BottomNavigationView + NavHostFragment]
+    A[<b>SplashActivity</b>] -->|Explicit Intent| B[<b>MainActivity</b>]
     
-    subgraph MainActivity Fragments
-        B --> C[<b>MoodFragment</b><br/>1-3 Moods, Platform & Shake Sensor]
-        C -->|Find my game| D[<b>ResultsFragment</b><br/>Ranked Matches & Quick Favorite]
-        B <-->|Bottom Nav Tab| E[<b>FavoritesFragment</b><br/>Saved Collection]
+    subgraph MainActivity
+        B --> C[<b>MoodFragment</b>]
+        C -->|Find my game| D[<b>ResultsFragment</b>]
+        B <--> E[<b>FavoritesFragment</b>]
     end
 
-    D -->|Explicit Intent + Score| F[<b>3. GameDetailsActivity</b><br/>Artwork, Tags, Match Banner & Store Link]
+    D -->|Explicit Intent + Score| F[<b>GameDetailsActivity</b>]
     E -->|Explicit Intent| F
     F -->|Implicit Intent ACTION_VIEW| G((External Store / Browser))
+    Main <-->|Explicit Intent<br/>fav_count| H[<b>GameReminderService</b>]
 ```
 
+* **Explicit Intents:** `SplashActivity` $\rightarrow$ `MainActivity`, `Results`/`Favorites` $\rightarrow$ `GameDetailsActivity` (passing game ID, score, and explanation), and `MainActivity` $\leftrightarrow$ `GameReminderService`.
+* **Implicit Intents:** `GameDetailsActivity` opens the game's `storeUrl` in the browser (`Intent.ACTION_VIEW`).
 
 
----
 
-## 3. Intents Used
-* **Explicit Intents (Inter-Activity Navigation):**
-   ```mermaid
-      flowchart LR
-    Splash[<b>SplashActivity</b>] -->|Animation Complete| Main[<b>MainActivity</b>]
-
-    subgraph MainActivity
-        Results[<b>ResultsFragment</b>]
-        Favorites[<b>FavoritesFragment</b>]
-    end
-
-    Results -->|EXTRA_GAME_ID, SCORE, EXPLANATION| Details[<b>GameDetailsActivity</b>]
-    Favorites -->|EXTRA_GAME_ID| Details
-
-    Main <-->|startService / stopService<br/>fav_count| Service[<b>GameReminderService</b>]
-    Service -.->|PendingIntent<br/>Notification Tap| Main
+## 5. Background Service & Sensor Lifecycle
+* **`GameReminderService` (`Service`):**
+  * `GameMatchApplication` initializes the database on startup.
+  * `MainActivity` observes `viewModel.getFavorites()` to keep `cachedFavCount` updated in real time.
+  * When leaving the app (`onPause()` with `cachedFavCount > 0`), `MainActivity` starts `GameReminderService`, which uses a `Handler` to post a notification after 5 seconds and calls `stopSelf()`. Returning to the app (`onResume()`) calls `stopService()` to cancel pending callbacks.
+* **Accelerometer (`ShakeDetector`):**
+  * Computes G-force magnitude from $(x, y, z)$ acceleration against gravity ($g \approx 9.81\text{ m/s}^2$). Exceeding $2.3g$ triggers a random 2-mood search.
+  * Registered in `MoodFragment.onResume()` and unregistered in `onPause()` to save battery.
 
 
-* **Implicit Intents:**
 
-```mermaid
-      flowchart LR
-        Details[<b>GameDetailsActivity</b>] -->|Intent.ACTION_VIEW<br/>storeUrl| Browser[External Store / Web Browser]
-```
+## 6. Persistence & Third-Party Libraries
+* **Room (`2.6.1`) + Bundled JSON (`assets/games.json`):** Offline SQLite storage for the catalog and saved favorites.
+* **Glide (`4.16.0`):** Asynchronous cover art loading with disk caching and local fallback drawables.
+* **AndroidX Navigation & Material Components:** Bottom navigation bar, `NavHostFragment`, and Material cards/chips.
 
----
 
-## 4. Background Service & Activity Lifecycle Management
-* **`GameReminderService` (`Service`)**: When the user puts `MainActivity` into the background (`onStop()`) while having at least one game saved in Favorites, `MainActivity` starts `GameReminderService` with the current favorite count. The service schedules a delayed background task via `Handler` and posts a status bar notification reminding the user of their saved games, then terminates itself (`stopSelf()`).
-* **Lifecycle Handling**: When the user returns to the foreground (`onStart()`), `MainActivity` calls `stopService()` and `GameReminderService.onDestroy()` cancels any pending callbacks to prevent memory leaks or duplicate notifications.
+## 7. Setup & Installation
 
----
+### a. Prerequisites
+* **Android Studio** (Ladybug or newer)
+* **JDK 17**
+* **Android SDK:** Compile SDK 34+ (Min SDK 24 / Target SDK 34)
 
-## 5. Sensor Used
-* **Accelerometer (`Sensor.TYPE_ACCELEROMETER`)**: Managed by `ShakeDetector` inside `MoodFragment`.
-* **Functionality**: Normalizes X, Y, and Z acceleration axes against Earth's gravity (`SensorManager.GRAVITY_EARTH`) to compute G-force magnitude. When a shake exceeds `2.3g`, the app clears existing selections, randomly selects two moods, and automatically launches a search.
-* **Lifecycle Management**: The sensor listener is registered in `MoodFragment.onResume()` and unregistered in `MoodFragment.onPause()` so the hardware sensor does not drain battery when the screen is inactive or in the background.
-
----
-
-## 6. Architecture, Persistence & External Libraries
-* **Architecture**: MVVM (`GameViewModel` + `LiveData`) separating UI rendering from matching logic (`MatchEngine`) and data storage.
-* **Persistence & Offline Support**: Local game catalogue and persistent favorites storage *(update with Room / JSON details once merged)*, paired with disk-cached cover artwork.
-* **Third-Party Libraries (Code Reuse < 50%)**:
-  * **Glide (`com.github.bumptech.glide:glide:4.16.0`)**: Asynchronous image loading and offline disk caching with local drawable gradient fallbacks.
-  * **AndroidX Navigation & Material Components**: Fragment navigation, bottom bar, and Material cards/chips.
+### b. Build & Run
+1. **Clone the repository:**
+   ```bash
+   git clone [https://github.com/kuki-del/GameMatch.git](https://github.com/kuki-del/GameMatch.git)
+   cd GameMatch
+2. **Open in Android studio**
+3. **Sync gradle**
+4. **Run the app**

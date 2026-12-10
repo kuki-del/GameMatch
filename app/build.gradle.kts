@@ -54,4 +54,8 @@ dependencies {
     implementation("androidx.navigation:navigation-ui:2.8.4")
     // Glide (loads game cover images from URLs and caches them offline)
     implementation("com.github.bumptech.glide:glide:4.16.0")
+
+    val roomVersion = "2.6.1"
+    implementation("androidx.room:room-runtime:$roomVersion")
+    annotationProcessor("androidx.room:room-compiler:$roomVersion")
 }

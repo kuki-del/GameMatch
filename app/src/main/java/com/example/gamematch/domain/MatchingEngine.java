@@ -40,7 +40,7 @@ public class MatchingEngine {
         }
 
         results.sort((a, b) -> Integer.compare(b.score, a.score));
-        return results.size() > 5 ? results.subList(0, 5) : results;
+        return results.size() > 10 ? results.subList(0, 10) : results;
     }
 
     private String buildExplanation(List<String> matchedMoods) {

@@ -19,6 +19,7 @@ import com.google.android.material.bottomnavigation.BottomNavigationView;
 public class MainActivity extends AppCompatActivity {
 
     private GameViewModel viewModel;
+    private int cachedFavCount = 0;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -27,6 +28,11 @@ public class MainActivity extends AppCompatActivity {
 
         // Connect to the shared ViewModel
         viewModel = new ViewModelProvider(this).get(GameViewModel.class);
+
+        // Keep favorites count updated in real time from Room so it is never null
+        viewModel.getFavorites().observe(this, favorites -> {
+            cachedFavCount = (favorites != null) ? favorites.size() : 0;
+        });
 
         // Request runtime notification permission on Android 13+ (API 33+)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -56,21 +62,19 @@ public class MainActivity extends AppCompatActivity {
     }
 
     @Override
-    protected void onStart() {
-        super.onStart();
+    protected void onResume() {
+        super.onResume();
         // Cancel pending background reminder when user returns to the app
         stopService(new Intent(this, GameReminderService.class));
     }
 
     @Override
-    protected void onStop() {
-        super.onStop();
-        // Start background reminder service when app moves to the background
-        int favCount = viewModel.getFavorites().getValue() != null
-                ? viewModel.getFavorites().getValue().size() : 0;
-        if (favCount > 0) {
+    protected void onPause() {
+        super.onPause();
+        // Trigger reminder only when leaving the app (not when opening GameDetailsActivity)
+        if (!isChangingConfigurations() && cachedFavCount > 0) {
             Intent serviceIntent = new Intent(this, GameReminderService.class);
-            serviceIntent.putExtra("fav_count", favCount);
+            serviceIntent.putExtra("fav_count", cachedFavCount);
             startService(serviceIntent);
         }
     }

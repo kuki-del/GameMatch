@@ -129,7 +129,7 @@ public class MatchingEngineTest {
         );
         List<MatchResult> results = engine.match(bigCatalog,
                 Arrays.asList("Relaxed"), MatchingEngine.PLATFORM_ALL);
-        assertTrue(results.size() <= 5);
+        assertTrue(results.size() <= 10);
     }
 
     // Helper pour créer un jeu de test rapide
